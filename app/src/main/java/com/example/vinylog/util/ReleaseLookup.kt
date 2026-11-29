@@ -142,18 +142,29 @@ class ReleaseLookup(
         if (cleanedTitle.isBlank() && cleanedArtist.isBlank() && barcode.isBlank()) {
             return SearchResult.None
         }
+        val found = findCatalogMatches(cleanedTitle, cleanedArtist, mediaType, barcode)
+        if (mediaType != "Movies" && mediaType != "TV Shows" && !isGameSystem(mediaType)) return found
+        return attachRetailCover(found, workTitle(cleanedTitle, cleanedArtist), barcode)
+    }
+
+    private fun findCatalogMatches(
+        title: String,
+        artist: String,
+        mediaType: String,
+        barcode: String,
+    ): SearchResult {
         return when {
-            mediaType == "Books" -> searchBooks(cleanedTitle, cleanedArtist, barcode)
-            mediaType == "Movies" -> searchWikipedia(workTitle(cleanedTitle, cleanedArtist), cleanedArtist, barcode, "film")
-            mediaType == "TV Shows" -> searchWikipedia(workTitle(cleanedTitle, cleanedArtist), cleanedArtist, barcode, "tv series")
-            isGameSystem(mediaType) -> searchWikipedia(workTitle(cleanedTitle, cleanedArtist), cleanedArtist, barcode, "video game")
-            else -> searchMusic(cleanedTitle, cleanedArtist, barcode)
+            mediaType == "Books" -> searchBooks(title, artist, barcode)
+            mediaType == "Movies" -> searchWikipedia(workTitle(title, artist), artist, barcode, "film")
+            mediaType == "TV Shows" -> searchWikipedia(workTitle(title, artist), artist, barcode, "tv series")
+            isGameSystem(mediaType) -> searchWikipedia(workTitle(title, artist), artist, barcode, "video game")
+            else -> searchMusic(title, artist, barcode)
         }
     }
 
     fun loadChoice(release: ScannedRelease): ScannedRelease {
         val id = release.catalogId
-        return try {
+        val enriched = try {
             when {
                 id.startsWith("mb:") -> {
                     val detailed = parseRelease(fetch(releaseUrl(id.removePrefix("mb:"))), release.barcode)
@@ -176,6 +187,7 @@ class ReleaseLookup(
         } catch (exception: Exception) {
             release
         }
+        return if (id.startsWith("wd:") || id.startsWith("wiki:")) posterFromBarcode(enriched) else enriched
     }
 
     private fun lookupMusicChoices(barcode: String): SearchResult {
@@ -220,10 +232,69 @@ class ReleaseLookup(
             return SearchResult.Failed("Couldn't reach the catalog.")
         }
         if (seed == null || (seed.album.isBlank() && seed.artist.isBlank())) return SearchResult.None
-        return when (val searched = search(seed.album, seed.artist, mediaType, barcode)) {
-            is SearchResult.Hits -> if (searched.releases.isNotEmpty()) searched else SearchResult.Hits(listOf(seed))
+        return when (val searched = findCatalogMatches(seed.album, seed.artist, mediaType, barcode)) {
+            is SearchResult.Hits -> if (searched.releases.isNotEmpty()) {
+                SearchResult.Hits(borrowRetailCover(searched.releases, seed))
+            } else {
+                SearchResult.Hits(listOf(seed))
+            }
             SearchResult.None -> SearchResult.Hits(listOf(seed))
             is SearchResult.Failed -> SearchResult.Hits(listOf(seed))
+        }
+    }
+
+    private fun attachRetailCover(result: SearchResult, work: String, barcode: String): SearchResult {
+        val saved = rememberBarcode(result, barcode)
+        if (saved !is SearchResult.Hits || saved.releases.isEmpty()) return saved
+        if (barcode.filter { it.isDigit() }.length < 8) return saved
+        val cover = try {
+            upcRelease(barcode)?.coverUrl.orEmpty()
+        } catch (exception: Exception) {
+            ""
+        }
+        if (cover.isBlank()) return saved
+        val seed = ScannedRelease(
+            album = work,
+            artist = "",
+            songs = "",
+            year = "",
+            genre = "",
+            barcode = barcode,
+            coverUrl = cover,
+        )
+        return SearchResult.Hits(borrowRetailCover(saved.releases, seed))
+    }
+
+    private fun rememberBarcode(result: SearchResult, barcode: String): SearchResult {
+        if (result !is SearchResult.Hits || barcode.isBlank()) return result
+        return SearchResult.Hits(
+            result.releases.map { hit ->
+                if (hit.barcode.isBlank()) hit.copy(barcode = barcode) else hit
+            },
+        )
+    }
+
+    private fun posterFromBarcode(release: ScannedRelease): ScannedRelease {
+        if (release.coverUrl.isNotBlank()) return release
+        val cover = try {
+            upcRelease(release.barcode)?.coverUrl.orEmpty()
+        } catch (exception: Exception) {
+            ""
+        }
+        return if (cover.isBlank()) release else release.copy(coverUrl = cover)
+    }
+
+    private fun borrowRetailCover(hits: List<ScannedRelease>, seed: ScannedRelease): List<ScannedRelease> {
+        val cover = seed.coverUrl.trim()
+        if (cover.isBlank()) return hits
+        val wanted = normalizeTitle(workTitle(seed.album, seed.artist))
+        val matched = hits.indexOfFirst { hit ->
+            hit.coverUrl.isBlank() && wanted.isNotBlank() && normalizeTitle(hit.album) == wanted
+        }
+        val index = if (matched >= 0) matched else hits.indexOfFirst { it.coverUrl.isBlank() }
+        if (index < 0) return hits
+        return hits.mapIndexed { position, hit ->
+            if (position == index) hit.copy(coverUrl = cover) else hit
         }
     }
 

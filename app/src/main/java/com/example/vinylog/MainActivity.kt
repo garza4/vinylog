@@ -2,6 +2,7 @@ package com.example.vinylog
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,18 +19,27 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.lifecycleScope
 import com.example.vinylog.activities.AlbumView
 import com.example.vinylog.activities.GameLibraryActivity
+import com.example.vinylog.export.LibraryExport
+import com.example.vinylog.export.LibraryShare
 import com.example.vinylog.objects.Album
 import com.example.vinylog.objects.MCollection
 import com.example.vinylog.objects.MusicCollection
+import com.example.vinylog.objects.database.DatabaseSingleton
 import com.example.vinylog.ui.Book
 import com.example.vinylog.ui.CompactDisc
 import com.example.vinylog.ui.GameCartridge
@@ -38,6 +48,10 @@ import com.example.vinylog.ui.Television
 import com.example.vinylog.ui.VinylRecord
 import com.example.vinylog.ui.theme.VinyLogTheme
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +66,7 @@ class MainActivity : ComponentActivity() {
             VinyLogTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val hole = MaterialTheme.colorScheme.background
+                    var exporting by remember { mutableStateOf(false) }
                     Column(
                         Modifier
                             .fillMaxSize()
@@ -62,8 +77,14 @@ class MainActivity : ComponentActivity() {
                         Text(
                             text = "Select Library",
                             style = MaterialTheme.typography.headlineLarge,
-                            modifier = Modifier.padding(bottom = 8.dp),
                         )
+                        TextButton(
+                            onClick = { exportLibrary { exporting = it } },
+                            enabled = !exporting,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        ) {
+                            Text(if (exporting) "Exporting…" else "Export")
+                        }
                         Column(Modifier.weight(1f).fillMaxWidth()) {
                             Row(Modifier.weight(1f).fillMaxWidth()) {
                                 LibraryChoice(
@@ -128,6 +149,25 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun exportLibrary(onExporting: (Boolean) -> Unit) {
+        onExporting(true)
+        lifecycleScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val albums = DatabaseSingleton.getDatabase(applicationContext).libraryDao().getAllNow()
+                    LibraryShare.write(applicationContext, LibraryExport.toJson(albums))
+                }
+                LibraryShare.send(this@MainActivity, file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Could not export the library.", Toast.LENGTH_LONG).show()
+            } finally {
+                onExporting(false)
             }
         }
     }

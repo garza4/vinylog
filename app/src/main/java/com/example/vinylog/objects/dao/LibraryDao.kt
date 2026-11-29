@@ -25,6 +25,9 @@ interface LibraryDao {
     @Query("SELECT * FROM albums WHERE media_type = :mediaType ORDER BY albumName COLLATE NOCASE")
     fun getAllByMediaType(mediaType: String): LiveData<List<Album>>
 
+    @Query("SELECT * FROM albums ORDER BY media_type COLLATE NOCASE, albumName COLLATE NOCASE")
+    suspend fun getAllNow(): List<Album>
+
     @Insert
     suspend fun insertAll(vararg albums: Album)
 

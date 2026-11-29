@@ -222,11 +222,74 @@ class ReleaseLookupTest {
         assertEquals("2002", result.releases[0].year)
         assertEquals("wd:Q22432", result.releases[0].catalogId)
         assertEquals(listOf("Signs", "Signs of Life"), result.releases.map { it.album })
-        assertTrue(fetched.single().contains("Signs+film"))
-        assertFalse(fetched.single().contains("Mill"))
-        assertFalse(fetched.single().contains("Botanical"))
+        val wiki = fetched.single { it.contains("wikipedia.org") }
+        assertTrue(wiki.contains("Signs+film"))
+        assertFalse(wiki.contains("Mill"))
+        assertFalse(wiki.contains("Botanical"))
+        assertTrue(fetched.any { it.contains("upcitemdb") && it.contains("786936767155") })
         assertEquals("Signs", ReleaseLookup.catalogQueryTitle("Mill Creek - Signs", "Mill Creek Botanicals", "Movies"))
         assertEquals("", ReleaseLookup.catalogQueryCredit("Mill Creek - Signs", "Mill Creek Botanicals", "Movies"))
+    }
+
+    @Test
+    fun search_addsTheBarcodePosterWhenUpdatingAMovie() {
+        val lookup = ReleaseLookup { url ->
+            when {
+                url.contains("wikipedia.org") -> SIGNS_WIKI_JSON
+                url.contains("upcitemdb") ->
+                    """{"code":"OK","items":[{"title":"Signs","brand":"Touchstone","images":["https://example.com/signs.jpg"]}]}"""
+                else -> error("unexpected $url")
+            }
+        }
+
+        val result = lookup.search("Signs", "", "Movies", "786936767155") as SearchResult.Hits
+        assertEquals("Signs", result.releases[0].album)
+        assertEquals("https://example.com/signs.jpg", result.releases[0].coverUrl)
+        assertEquals("786936767155", result.releases[0].barcode)
+        assertEquals("", result.releases[1].coverUrl)
+    }
+
+    @Test
+    fun loadChoice_usesTheBarcodePosterWhenTheCatalogHasNone() {
+        val lookup = ReleaseLookup { url ->
+            when {
+                url.contains("wikidata.org") -> """{"entities":{"Q22432":{"claims":{}}}}"""
+                url.contains("upcitemdb") ->
+                    """{"code":"OK","items":[{"title":"Signs","brand":"Touchstone","images":["https://example.com/signs.jpg"]}]}"""
+                else -> error("unexpected $url")
+            }
+        }
+
+        val full = lookup.loadChoice(
+            ScannedRelease(
+                album = "Signs",
+                artist = "M. Night Shyamalan",
+                songs = "",
+                year = "2002",
+                genre = "",
+                barcode = "786936767155",
+                catalogId = "wd:Q22432",
+            ),
+        )
+        assertEquals("https://example.com/signs.jpg", full.coverUrl)
+        assertEquals("M. Night Shyamalan", full.artist)
+    }
+
+    @Test
+    fun lookupChoices_keepsTheRetailPosterOnTheMatchingFilm() {
+        val lookup = ReleaseLookup { url ->
+            when {
+                url.contains("upcitemdb") ->
+                    """{"code":"OK","items":[{"title":"Mill Creek - Signs [BLU-RAY]","brand":"Mill Creek Botanicals","images":["https://example.com/signs.jpg"]}]}"""
+                url.contains("wikipedia.org") -> SIGNS_WIKI_JSON
+                else -> error("unexpected $url")
+            }
+        }
+
+        val result = lookup.lookupChoices("786936767155", "Movies") as SearchResult.Hits
+        assertEquals("Signs", result.releases[0].album)
+        assertEquals("https://example.com/signs.jpg", result.releases[0].coverUrl)
+        assertEquals("", result.releases[1].coverUrl)
     }
 
     @Test

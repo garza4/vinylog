@@ -258,7 +258,8 @@ class AlbumViewModel(application: Application, private val mediaType: String) : 
 
     suspend fun applyChoice(album: Album, release: ScannedRelease): String? = withContext(Dispatchers.IO) {
         try {
-            val full = ReleaseLookup().loadChoice(release)
+            val keyed = release.copy(barcode = release.barcode.ifBlank { album.barcode.orEmpty() })
+            val full = ReleaseLookup().loadChoice(keyed)
             db.libraryDao().update(album.withRelease(full))
             null
         } catch (cancelled: CancellationException) {
