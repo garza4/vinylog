@@ -143,4 +143,100 @@ class LibraryExportTest {
             .getAsJsonArray("libraries")
         assertEquals(0, libraries.size())
     }
+
+    @Test
+    fun fromJson_restoresEveryExportedField() {
+        val book = Album(
+            "The Hobbit",
+            "J.R.R. Tolkien",
+            "",
+            "1937",
+            "Fantasy",
+            "Books",
+            "9780261102217",
+            "https://example.com/hobbit.jpg",
+            "Allen & Unwin",
+            "",
+            "",
+            "310",
+            "Hardcover",
+            "",
+            "",
+        )
+        val show = Album(
+            "The Office",
+            "Greg Daniels",
+            "",
+            "2005",
+            "sitcom",
+            "TV Shows",
+            "",
+            "",
+            "NBC",
+            "",
+            "Steve Carell",
+            "9",
+            "Blu-ray",
+            "",
+            "201",
+        )
+        val movie = Album(
+            "Signs",
+            "M. Night Shyamalan",
+            "stray track",
+            "2002",
+            "science fiction film",
+            "Movies",
+            "786936767155",
+            "https://example.com/signs.jpg",
+            "Touchstone",
+            "102 min",
+            "Mel Gibson",
+            "",
+            "DVD",
+            "",
+            "",
+        )
+        val original = listOf(book, show, movie)
+        val restored = LibraryExport.fromJson(LibraryExport.toJson(original))
+        assertEquals(
+            original.map { LibraryExport.contentKey(it) }.sorted(),
+            restored.map { LibraryExport.contentKey(it) }.sorted(),
+        )
+        val hobbit = restored.first { it.albumName == "The Hobbit" }
+        val office = restored.first { it.albumName == "The Office" }
+        val signs = restored.first { it.albumName == "Signs" }
+        assertEquals("310", hobbit.pageCount)
+        assertEquals("9780261102217", hobbit.barcode)
+        assertEquals("9", office.pageCount)
+        assertEquals("201", office.playerCount)
+        assertEquals("Steve Carell", office.castNames)
+        assertEquals("stray track", signs.songsOnRecord)
+        assertEquals("102 min", signs.runtime)
+    }
+
+    @Test
+    fun newEntries_skipsRowsAlreadySaved() {
+        val saved = Album("Turn Blue", "The Black Keys", "", "2014", "", "CDs", "075597954999")
+        val copy = Album("Turn Blue", "The Black Keys", "", "2014", "", "CDs", "075597954999")
+        val added = Album("Brothers", "The Black Keys", "", "2010", "", "CDs", "")
+        val fresh = LibraryExport.newEntries(listOf(saved), listOf(copy, added, copy))
+        assertEquals(listOf(LibraryExport.contentKey(added)), fresh.map { LibraryExport.contentKey(it) })
+        assertEquals(
+            "Add 1 entry from this file? 2 entries already in the library stay as they are.",
+            LibraryExport.importPrompt(fresh.size, 2),
+        )
+        assertEquals("Imported 1 entry. 2 entries were already saved.", LibraryExport.importMessage(1, 2))
+        assertEquals("Those entries are already in the library.", LibraryExport.importMessage(0, 3))
+    }
+
+    @Test
+    fun fromJson_rejectsAFileThatIsNotALibrary() {
+        try {
+            LibraryExport.fromJson("{ }")
+            throw AssertionError("Expected a library file to be required.")
+        } catch (exception: IllegalArgumentException) {
+            assertEquals("Expected a library file.", exception.message)
+        }
+    }
 }

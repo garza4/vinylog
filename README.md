@@ -2,7 +2,7 @@
 
 VinyLog is an Android app for a physical media collection. Scan a barcode or type an entry, and it stays in an on-device library.
 
-The home screen is **Select Library**. Vinyl, CDs, Movies, Books, and TV Shows each open their own shelf. Video Games opens a list of systems, and each system has its own shelf. The system names are in `app/src/main/java/com/example/vinylog/games/GameSystems.kt`. **Export** on that screen shares one JSON file of every entry in every library. Each entry includes the fields saved for its shelf. A TV show includes seasons and episodes, and each game system is its own library.
+The home screen is **Select Library**. Vinyl, CDs, Movies, Books, and TV Shows each open their own shelf. Video Games opens a list of systems, and each system has its own shelf. The system names are in `app/src/main/java/com/example/vinylog/games/GameSystems.kt`. **Export** on that screen shares one JSON file of every entry in every library. Each entry includes the fields saved for its shelf. A TV show includes seasons and episodes, and each game system is its own library. **Import** reads a file from Export and adds the entries that are not already saved. Entries already in the library stay as they are.
 
 A shelf row shows the cover, title, and the main credit and year. The fields you enter depend on the library. Vinyl and CDs use artist, label, and tracks. Movies use director, studio, cast, runtime, and format. Books use author, publisher, pages, format, and ISBN. Games use developer, publisher, rating, and players. TV shows use creator, network, seasons, episodes, cast, and format. Release year, genre, barcode, and cover are shared. Covers load from the URL saved with the entry.
 

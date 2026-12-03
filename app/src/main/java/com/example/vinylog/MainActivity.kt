@@ -1,11 +1,13 @@
 package com.example.vinylog
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +57,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var deliverImport: (Uri) -> Unit = {}
+    private var cancelImport: () -> Unit = {}
+    private val importPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) cancelImport() else deliverImport(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -67,6 +76,17 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val hole = MaterialTheme.colorScheme.background
                     var exporting by remember { mutableStateOf(false) }
+                    var importing by remember { mutableStateOf(false) }
+                    var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
+                    val busy = exporting || importing || pendingImport != null
+                    deliverImport = { uri ->
+                        readImport(
+                            uri,
+                            onReady = { pendingImport = it },
+                            onFinished = { importing = false },
+                        )
+                    }
+                    cancelImport = { importing = false }
                     Column(
                         Modifier
                             .fillMaxSize()
@@ -78,12 +98,64 @@ class MainActivity : ComponentActivity() {
                             text = "Select Library",
                             style = MaterialTheme.typography.headlineLarge,
                         )
-                        TextButton(
-                            onClick = { exportLibrary { exporting = it } },
-                            enabled = !exporting,
+                        Row(
                             modifier = Modifier.padding(bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (exporting) "Exporting…" else "Export")
+                            TextButton(
+                                onClick = { exportLibrary { exporting = it } },
+                                enabled = !busy,
+                            ) {
+                                Text(if (exporting) "Exporting…" else "Export")
+                            }
+                            TextButton(
+                                onClick = {
+                                    importing = true
+                                    try {
+                                        importPicker.launch(arrayOf("*/*"))
+                                    } catch (exception: Exception) {
+                                        importing = false
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Could not open a file picker.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                },
+                                enabled = !busy,
+                            ) {
+                                Text(if (importing) "Importing…" else "Import")
+                            }
+                        }
+                        pendingImport?.let { pending ->
+                            AlertDialog(
+                                onDismissRequest = { if (!importing) pendingImport = null },
+                                title = { Text("Import library") },
+                                text = { Text(LibraryExport.importPrompt(pending.fresh.size, pending.skipped)) },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            importing = true
+                                            saveImport(pending.incoming) { message, saved ->
+                                                importing = false
+                                                if (saved) pendingImport = null
+                                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        enabled = !importing,
+                                    ) {
+                                        Text("Import")
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = { pendingImport = null },
+                                        enabled = !importing,
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                },
+                            )
                         }
                         Column(Modifier.weight(1f).fillMaxWidth()) {
                             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -171,7 +243,68 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun readImport(uri: Uri, onReady: (PendingImport) -> Unit, onFinished: () -> Unit) {
+        lifecycleScope.launch {
+            try {
+                val pending = withContext(Dispatchers.IO) {
+                    val json = contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.readBytes().toString(Charsets.UTF_8)
+                    } ?: error("empty")
+                    val incoming = LibraryExport.fromJson(json)
+                    val fresh = LibraryExport.newEntries(
+                        DatabaseSingleton.getDatabase(applicationContext).libraryDao().getAllNow(),
+                        incoming,
+                    )
+                    PendingImport(incoming, fresh, incoming.size - fresh.size)
+                }
+                when {
+                    pending.incoming.isEmpty() -> Toast.makeText(
+                        this@MainActivity,
+                        "That file has no entries.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    pending.fresh.isEmpty() -> Toast.makeText(
+                        this@MainActivity,
+                        LibraryExport.importMessage(0, pending.skipped),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    else -> onReady(pending)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                Toast.makeText(this@MainActivity, "Could not read that library file.", Toast.LENGTH_LONG).show()
+            } finally {
+                onFinished()
+            }
+        }
+    }
+
+    private fun saveImport(incoming: List<Album>, onDone: (String, Boolean) -> Unit) {
+        lifecycleScope.launch {
+            try {
+                val message = withContext(Dispatchers.IO) {
+                    val dao = DatabaseSingleton.getDatabase(applicationContext).libraryDao()
+                    val fresh = LibraryExport.newEntries(dao.getAllNow(), incoming)
+                    if (fresh.isNotEmpty()) dao.insertAll(*fresh.toTypedArray())
+                    LibraryExport.importMessage(fresh.size, incoming.size - fresh.size)
+                }
+                onDone(message, true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                onDone("Could not import the library.", false)
+            }
+        }
+    }
 }
+
+private data class PendingImport(
+    val incoming: List<Album>,
+    val fresh: List<Album>,
+    val skipped: Int,
+)
 
 @Composable
 private fun LibraryChoice(
